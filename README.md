@@ -19,7 +19,7 @@
 
 <h2>Tech Stack <img src="https://raw.githubusercontent.com/Tarikul-Islam-Anik/Animated-Fluent-Emojis/master/Emojis/Animals/Penguin.png" width="30"</img></h2>
 
-![](https://skillicons.dev/icons?i=python,fastapi,flask,postgres,redis,mongodb,sqlite,docker,aws,cloudflare,netlify,git,github,linux,ubuntu,bash,vscode,figma,cpp,c,html,css,js)
+![](https://skillicons.dev/icons?i=python,java,cpp,c,html,css,js,fastapi,flask,qt,postgres,mysql,sqlite,mongodb,redis,docker,aws,cloudflare,git,github,linux,ubuntu,bash,vscode,figma)
 
 <h2>GitHub Stats <img src="https://emojis.slackmojis.com/emojis/images/1621024394/39092/cat-roll.gif?1621024394" width="22"></h2>
   
