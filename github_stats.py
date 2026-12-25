@@ -50,52 +50,64 @@ class Queries(object):
                                   json={"query": generated_query})
                 return r.json()
 
+    
     async def query_rest(self, path: str, params: Optional[Dict] = None) -> Dict:
-        """
-        Make a request to the REST API
-        :param path: API path to query
-        :param params: Query parameters to be passed to the API
-        :return: deserialized REST JSON output
-        """
-
-        for _ in range(60):
-            headers = {
-                "Authorization": f"token {self.access_token}",
-            }
-            if params is None:
-                params = dict()
-            if path.startswith("/"):
-                path = path[1:]
+        """Make a request to the GitHub REST API with proper error handling."""
+    
+        if path.startswith("/"):
+            path = path[1:]
+    
+        url = f"https://api.github.com/{path}"
+        headers = {
+            "Authorization": f"Bearer {self.access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+    
+        for attempt in range(10):
             try:
                 async with self.semaphore:
-                    r = await self.session.get(f"https://api.github.com/{path}",
-                                               headers=headers,
-                                               params=tuple(params.items()))
-                if r.status == 202:
-                    # print(f"{path} returned 202. Retrying...")
-                    print(f"A path returned 202. Retrying...")
-                    await asyncio.sleep(2)
+                    async with self.session.get(
+                        url,
+                        headers=headers,
+                        params=params,
+                        timeout=aiohttp.ClientTimeout(total=30)
+                    ) as response:
+    
+                        status = response.status
+                        body = await response.text()
+    
+                if status == 204:
+                    return {}
+    
+                if status == 202:
+                    delay = min(2 ** attempt, 30)
+                    print(f"GitHub is calculating stats for {path}. "
+                          f"Retrying in {delay}s...")
+                    await asyncio.sleep(delay)
                     continue
-
-                result = await r.json()
-                if result is not None:
-                    return result
-            except:
-                print("aiohttp failed for rest query")
-                # Fall back on non-async requests
-                async with self.semaphore:
-                    r = requests.get(f"https://api.github.com/{path}",
-                                     headers=headers,
-                                     params=tuple(params.items()))
-                    if r.status_code == 202:
-                        print(f"A path returned 202. Retrying...")
-                        await asyncio.sleep(2)
-                        continue
-                    elif r.status_code == 200:
-                        return r.json()
-        # print(f"There were too many 202s. Data for {path} will be incomplete.")
-        print("There were too many 202s. Data for this repository will be incomplete.")
-        return dict()
+    
+                if status in (403, 429):
+                    raise RuntimeError(
+                        f"GitHub API permission/rate-limit error "
+                        f"({status}) for {path}: {body[:500]}"
+                    )
+    
+                if status != 200:
+                    raise RuntimeError(
+                        f"GitHub API returned {status} for {path}: {body[:500]}"
+                    )
+    
+                import json
+                return json.loads(body)
+    
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                print(f"Request failed for {path}: {type(e).__name__}: {e}")
+                if attempt == 9:
+                    raise
+                await asyncio.sleep(min(2 ** attempt, 30))
+    
+        raise TimeoutError(f"GitHub statistics were not ready: {path}")
 
     @staticmethod
     def repos_overview(contrib_cursor: Optional[str] = None,
@@ -313,28 +325,21 @@ Languages:
                 repos += contrib_repos.get("nodes", [])
             else:
                 for repo in contrib_repos.get("nodes", []):
-                    if repo is None:
-                        continue
                     name = repo.get("nameWithOwner")
                     if name in self._ignored_repos or name in self._exclude_repos:
                         continue
                     self._ignored_repos.add(name)
 
             for repo in repos:
-                if repo is None:
-                    continue
                 name = repo.get("nameWithOwner")
                 if name in self._repos or name in self._exclude_repos:
                     continue
                 self._repos.add(name)
-                self._stargazers += (repo.get("stargazers") or {}).get("totalCount", 0)
+                self._stargazers += repo.get("stargazers").get("totalCount", 0)
                 self._forks += repo.get("forkCount", 0)
 
                 for lang in repo.get("languages", {}).get("edges", []):
-                    if not isinstance(lang, dict):
-                        continue
-                    node = lang.get("node") or {}
-                    name = node.get("name", "Other")
+                    name = lang.get("node", {}).get("name", "Other")
                     languages = await self.languages
                     if name in self._exclude_langs: continue
                     if name in languages:
@@ -344,7 +349,7 @@ Languages:
                         languages[name] = {
                             "size": lang.get("size", 0),
                             "occurrences": 1,
-                            "color": node.get("color")
+                            "color": lang.get("node", {}).get("color")
                         }
 
             if owned_repos.get("pageInfo", {}).get("hasNextPage", False) or \
@@ -362,7 +367,7 @@ Languages:
         #       specific filetypes
         langs_total = sum([v.get("size", 0) for v in self._languages.values()])
         for k, v in self._languages.items():
-            v["prop"] = 100 * (v.get("size", 0) / langs_total) if langs_total else 0
+            v["prop"] = 100 * (v.get("size", 0) / langs_total)
 
     @property
     async def name(self) -> str:
